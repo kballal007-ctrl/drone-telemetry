@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Drone Telemetry</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", Arial, sans-serif;
+    background: #0d1117;
+    color: #e6edf3;
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #sidebar {
+    width: 320px;
+    background: #161b22;
+    border-right: 1px solid #30363d;
+    padding: 16px;
+    overflow-y: auto;
+  }
+  h1 { font-size: 18px; letter-spacing: 1px; margin-bottom: 4px; }
+  #status { font-size: 12px; color: #8b949e; margin-bottom: 16px; }
+  #status.live { color: #3fb950; }
+  h2 {
+    font-size: 11px;
+    letter-spacing: 1.5px;
+    color: #8b949e;
+    margin: 16px 0 8px;
+    text-transform: uppercase;
+  }
+  .data-item {
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  .label { font-size: 11px; color: #8b949e; letter-spacing: 1px; }
+  .value { font-size: 20px; font-weight: 600; margin-top: 2px; }
+  .unit { font-size: 12px; color: #8b949e; margin-left: 4px; font-weight: 400; }
+  .row { display: flex; gap: 8px; }
+  .row .data-item { flex: 1; }
+  #map { flex: 1; height: 100vh; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h1>DRONE TELEMETRY</h1>
+  <div id="status">Waiting for data...</div>
+
+  <h2>GPS</h2>
+  <div class="data-item"><div class="label">LATITUDE</div><div class="value" id="lat">--</div></div>
+  <div class="data-item"><div class="label">LONGITUDE</div><div class="value" id="lon">--</div></div>
+  <div class="data-item"><div class="label">GPS ALTITUDE</div><div class="value"><span id="alt">--</span><span class="unit">m</span></div></div>
+  <div class="data-item"><div class="label">GPS TIME (UTC)</div><div class="value" id="gpstime">--</div></div>
+
+  <h2>Atmosphere</h2>
+  <div class="data-item"><div class="label">PRESSURE</div><div class="value"><span id="pres">--</span><span class="unit">hPa</span></div></div>
+  <div class="row">
+    <div class="data-item"><div class="label">TEMPERATURE</div><div class="value"><span id="temp">--</span><span class="unit">&deg;C</span></div></div>
+    <div class="data-item"><div class="label">HUMIDITY</div><div class="value"><span id="hum">--</span><span class="unit">%</span></div></div>
+  </div>
+  <div class="data-item"><div class="label">BARO ALTITUDE (VS 1013.25 hPa)</div><div class="value"><span id="balt">--</span><span class="unit">m</span></div></div>
+
+  <h2>Acceleration</h2>
+  <div class="row">
+    <div class="data-item"><div class="label">X</div><div class="value" id="ax">--</div></div>
+    <div class="data-item"><div class="label">Y</div><div class="value" id="ay">--</div></div>
+    <div class="data-item"><div class="label">Z</div><div class="value" id="az">--</div></div>
+  </div>
+  <div class="label" style="margin-top:-2px">m/s&sup2;</div>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.js"></script>
+<script>
+  var socket = io();
+
+  var map = L.map('map').setView([43.589000, -79.644100], 17);
+  L.tileLayer('https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; Stadia Maps'
+  }).addTo(map);
+  var marker = L.marker([43.589000, -79.644100]).addTo(map);
+
+  var lastLat = null;
+  var lastLon = null;
+  var statusEl = document.getElementById('status');
+  var lastMsg = 0;
+
+  function setText(id, text) {
+    document.getElementById(id).textContent = text;
+  }
+
+  function updateMap() {
+    if (lastLat !== null && lastLon !== null) {
+      marker.setLatLng([lastLat, lastLon]);
+      map.panTo([lastLat, lastLon]);
+    }
+  }
+
+  socket.on('gps_data', function (msg) {
+    var line = (msg.data || '').trim();
+    var i = line.indexOf(':');
+    if (i < 0) return;
+
+    var key = line.slice(0, i).trim();
+    var val = line.slice(i + 1).trim();
+    var num = parseFloat(val);
+
+    lastMsg = Date.now();
+    statusEl.textContent = 'Live';
+    statusEl.className = 'live';
+
+    switch (key) {
+      case 'Latitude':
+        if (!isNaN(num)) { lastLat = num; setText('lat', num.toFixed(6)); }
+        break;
+      case 'Longitude':
+        if (!isNaN(num)) { lastLon = num; setText('lon', num.toFixed(6)); updateMap(); }
+        break;
+      case 'Altitude':
+        if (!isNaN(num)) setText('alt', num.toFixed(1));
+        break;
+      case 'Time':
+        setText('gpstime', val.split('.')[0]);
+        break;
+      case 'Pressure':
+        if (!isNaN(num)) {
+          setText('pres', num.toFixed(2));
+          // barometric altitude against the standard sea level pressure
+          var h = 44330 * (1 - Math.pow(num / 1013.25, 0.1903));
+          setText('balt', h.toFixed(1));
+        }
+        break;
+      case 'Temperature':
+        if (!isNaN(num)) setText('temp', num.toFixed(1));
+        break;
+      case 'Humidity':
+        if (!isNaN(num)) setText('hum', num.toFixed(1));
+        break;
+      case 'AccelX':
+        if (!isNaN(num)) setText('ax', num.toFixed(2));
+        break;
+      case 'AccelY':
+        if (!isNaN(num)) setText('ay', num.toFixed(2));
+        break;
+      case 'AccelZ':
+        if (!isNaN(num)) setText('az', num.toFixed(2));
+        break;
+    }
+  });
+
+  setInterval(function () {
+    if (lastMsg && Date.now() - lastMsg > 5000) {
+      statusEl.textContent = 'No data (check the ESP32)';
+      statusEl.className = '';
+    }
+  }, 1000);
+</script>
+</body>
+</html>
