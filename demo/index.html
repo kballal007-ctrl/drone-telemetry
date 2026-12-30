@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SacredHand delivery monitor (demo)</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", Arial, sans-serif;
+    background: #0d1117;
+    color: #e6edf3;
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #sidebar {
+    width: 320px;
+    background: #161b22;
+    border-right: 1px solid #30363d;
+    padding: 16px;
+    overflow-y: auto;
+  }
+  h1 { font-size: 18px; letter-spacing: 1px; margin-bottom: 4px; }
+  #status { font-size: 12px; color: #8b949e; margin-bottom: 16px; }
+  #status.live { color: #3fb950; }
+  h2 {
+    font-size: 11px;
+    letter-spacing: 1.5px;
+    color: #8b949e;
+    margin: 16px 0 8px;
+    text-transform: uppercase;
+  }
+  .data-item {
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  .label { font-size: 11px; color: #8b949e; letter-spacing: 1px; }
+  .value { font-size: 20px; font-weight: 600; margin-top: 2px; }
+  .unit { font-size: 12px; color: #8b949e; margin-left: 4px; font-weight: 400; }
+  .row { display: flex; gap: 8px; }
+  .row .data-item { flex: 1; }
+  #map { flex: 1; height: 100vh; }
+  #demo { background: #3d2e00; border: 1px solid #9e6a03; color: #f2cc60; border-radius: 6px; padding: 8px 12px; font-size: 12px; line-height: 1.4; margin-bottom: 12px; }
+  #demo a { color: #f2cc60; }
+  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9); }
+  @media (max-width: 700px) {
+    body { flex-direction: column; height: auto; overflow: auto; }
+    #sidebar { width: 100%; border-right: 0; }
+    #map { flex: none; width: 100%; height: 60vh; order: -1; }
+  }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h1>SACREDHAND DELIVERY MONITOR</h1>
+  <div id="demo"><b>Demo with simulated data.</b> These numbers are made up in your browser. The real version reads them from an ESP32 over USB. <a href="https://github.com/kballal007-ctrl/drone-telemetry">Code on GitHub</a></div>
+  <div id="status">Waiting for data...</div>
+
+  <h2>GPS</h2>
+  <div class="data-item"><div class="label">LATITUDE</div><div class="value" id="lat">--</div></div>
+  <div class="data-item"><div class="label">LONGITUDE</div><div class="value" id="lon">--</div></div>
+  <div class="data-item"><div class="label">GPS ALTITUDE</div><div class="value"><span id="alt">--</span><span class="unit">m</span></div></div>
+  <div class="data-item"><div class="label">GPS TIME (UTC)</div><div class="value" id="gpstime">--</div></div>
+
+  <h2>Atmosphere</h2>
+  <div class="data-item"><div class="label">PRESSURE</div><div class="value"><span id="pres">--</span><span class="unit">hPa</span></div></div>
+  <div class="row">
+    <div class="data-item"><div class="label">TEMPERATURE</div><div class="value"><span id="temp">--</span><span class="unit">&deg;C</span></div></div>
+    <div class="data-item"><div class="label">HUMIDITY</div><div class="value"><span id="hum">--</span><span class="unit">%</span></div></div>
+  </div>
+  <div class="data-item"><div class="label">BARO ALTITUDE (VS 1013.25 hPa)</div><div class="value"><span id="balt">--</span><span class="unit">m</span></div></div>
+
+  <h2>Acceleration</h2>
+  <div class="row">
+    <div class="data-item"><div class="label">X</div><div class="value" id="ax">--</div></div>
+    <div class="data-item"><div class="label">Y</div><div class="value" id="ay">--</div></div>
+    <div class="data-item"><div class="label">Z</div><div class="value" id="az">--</div></div>
+  </div>
+  <div class="label" style="margin-top:-2px">m/s&sup2;</div>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  // Demo only: sends made-up lines in the same format the ESP32 prints.
+  var handler = null;
+  var socket = { on: function (name, fn) { handler = fn; } };
+
+  var map = L.map('map').setView([43.589000, -79.644100], 15);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+  var marker = L.marker([43.589000, -79.644100]).addTo(map);
+
+  var lastLat = null;
+  var lastLon = null;
+  var statusEl = document.getElementById('status');
+  var lastMsg = 0;
+
+  function setText(id, text) {
+    document.getElementById(id).textContent = text;
+  }
+
+  function updateMap() {
+    if (lastLat !== null && lastLon !== null) {
+      marker.setLatLng([lastLat, lastLon]);
+      map.panTo([lastLat, lastLon]);
+    }
+  }
+
+  socket.on('gps_data', function (msg) {
+    var line = (msg.data || '').trim();
+    var i = line.indexOf(':');
+    if (i < 0) return;
+
+    var key = line.slice(0, i).trim();
+    var val = line.slice(i + 1).trim();
+    var num = parseFloat(val);
+
+    lastMsg = Date.now();
+    statusEl.textContent = 'Simulated feed, 1 reading per second';
+    statusEl.className = 'live';
+
+    switch (key) {
+      case 'Latitude':
+        if (!isNaN(num)) { lastLat = num; setText('lat', num.toFixed(6)); }
+        break;
+      case 'Longitude':
+        if (!isNaN(num)) { lastLon = num; setText('lon', num.toFixed(6)); updateMap(); }
+        break;
+      case 'Altitude':
+        if (!isNaN(num)) setText('alt', num.toFixed(1));
+        break;
+      case 'Time':
+        setText('gpstime', val.split('.')[0]);
+        break;
+      case 'Pressure':
+        if (!isNaN(num)) {
+          setText('pres', num.toFixed(2));
+          // barometric altitude against the standard sea level pressure
+          var h = 44330 * (1 - Math.pow(num / 1013.25, 0.1903));
+          setText('balt', h.toFixed(1));
+        }
+        break;
+      case 'Temperature':
+        if (!isNaN(num)) setText('temp', num.toFixed(1));
+        break;
+      case 'Humidity':
+        if (!isNaN(num)) setText('hum', num.toFixed(1));
+        break;
+      case 'AccelX':
+        if (!isNaN(num)) setText('ax', num.toFixed(2));
+        break;
+      case 'AccelY':
+        if (!isNaN(num)) setText('ay', num.toFixed(2));
+        break;
+      case 'AccelZ':
+        if (!isNaN(num)) setText('az', num.toFixed(2));
+        break;
+    }
+  });
+
+  setInterval(function () {
+    if (lastMsg && Date.now() - lastMsg > 5000) {
+      statusEl.textContent = 'No data (check the ESP32)';
+      statusEl.className = '';
+    }
+  }, 1000);
+
+  // Made-up loop around central Mississauga, not a real delivery route
+  var route = [[43.5890, -79.6441], [43.5935, -79.6385], [43.5968, -79.6452], [43.5921, -79.6518]];
+  L.polygon(route, { color: '#58a6ff', weight: 2, fill: false, dashArray: '6 6' }).addTo(map);
+  var t = 0;
+  function noise(size) { return (Math.random() - 0.5) * 2 * size; }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function tick() {
+    var steps = 40;
+    var leg = Math.floor(t / steps) % route.length;
+    var f = (t % steps) / steps;
+    var a = route[leg], b = route[(leg + 1) % route.length];
+    var alt = 190 + 8 * Math.sin(t / 15);
+    var now = new Date();
+    var bump = t % 23 === 0 && t > 0 ? 6 : 0;
+    [
+      'Latitude: ' + (a[0] + (b[0] - a[0]) * f).toFixed(6),
+      'Longitude: ' + (a[1] + (b[1] - a[1]) * f).toFixed(6),
+      'Altitude: ' + alt.toFixed(2),
+      'Time: ' + two(now.getUTCHours()) + ':' + two(now.getUTCMinutes()) + ':' + two(now.getUTCSeconds()) + '.00',
+      'Pressure: ' + (1013.25 * Math.pow(1 - alt / 44330, 5.255) + noise(0.05)).toFixed(2),
+      'Temperature: ' + (6 + 0.6 * Math.sin(t / 40) + noise(0.1)).toFixed(2),
+      'Humidity: ' + (82 + 2 * Math.sin(t / 30) + noise(0.3)).toFixed(2),
+      'AccelX: ' + noise(0.4).toFixed(2),
+      'AccelY: ' + noise(0.4).toFixed(2),
+      'AccelZ: ' + (9.81 + noise(0.3) + bump).toFixed(2)
+    ].forEach(function (line) { handler({ data: line }); });
+    t++;
+  }
+  tick();
+  setInterval(tick, 1000);
+</script></body>
+</html>
