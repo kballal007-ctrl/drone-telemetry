@@ -54,7 +54,7 @@ python server.py
 
 ## Demo
 
-`demo/index.html` is the same dashboard with made-up data, so you can see it without the hardware. Nothing in it is a real delivery.
+[sacredhand-delivery-monitor-demo.vercel.app](https://sacredhand-delivery-monitor-demo.vercel.app) is the same dashboard with made-up data, so you can see it without the hardware. Nothing in it is a real delivery. The code is in `demo/index.html`.
 
 ## Next steps
 
