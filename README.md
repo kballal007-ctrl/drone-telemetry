@@ -2,7 +2,7 @@
 
 A sensor payload for a quadcopter I'm designing. An ESP32 reads GPS, pressure, temperature, humidity and acceleration, and a Python server shows the readings on a live dashboard with a map.
 
-I'm building it to monitor fresh produce during deliveries for SacredHand Canada, a charity in Mississauga that runs a food bank.
+I prototyped it for SacredHand Canada, a charity in Mississauga that runs a food bank. The goal is to record delivery routes so different drivers' routes can be compared for time and distance. It hasn't recorded any real routes yet.
 
 ## Status
 
