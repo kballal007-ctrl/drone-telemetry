@@ -6,7 +6,7 @@ I prototyped it for SacredHand Canada, a charity in Mississauga that runs a food
 
 ## Status
 
-The payload works on a breadboard, connected to a laptop by USB. It hasn't flown yet. The frame is designed in SolidWorks and the next step is printing an arm and load testing it.
+The payload works on a breadboard, connected to a laptop by USB. It hasn't flown yet. The frame is designed in SolidWorks and the first arms are 3D printed. Next I'm load testing one.
 
 ## How it works
 
@@ -60,5 +60,5 @@ python server.py
 
 - Move it from the breadboard to a soldered board
 - Log to a microSD card so a full trip can be replayed
-- Print and load test the frame arm
+- Load test a printed arm
 - First flight
